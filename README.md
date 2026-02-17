@@ -1,73 +1,121 @@
-# React + TypeScript + Vite
+# Collaborative Stopwatch
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A real-time collaborative stopwatch application built with React, TypeScript, PeerJS, and shadcn/ui.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- **Home Screen**: Enter your name and room ID to join a collaborative session
+- **Real-time Synchronization**: All users in the same room can control the stopwatch
+- **Stopwatch Controls**: Start, Stop, and Reset buttons available to all participants
+- **Activity Log**: Track which user performed which action with timestamps
+- **Peer-to-Peer Connection**: Uses PeerJS for WebRTC-based P2P communication
+- **Connected Users**: See how many users are currently in the room
 
-## React Compiler
+## Tech Stack
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- **React 19** with TypeScript
+- **Vite** for fast development and building
+- **PeerJS** for peer-to-peer WebRTC connections
+- **shadcn/ui** for beautiful UI components
+- **Tailwind CSS** for styling
+- **Lucide React** for icons
 
-## Expanding the ESLint configuration
+## Getting Started
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+### Prerequisites
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+- Node.js (v18 or higher)
+- pnpm package manager
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+### Installation
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+1. Install dependencies:
+```bash
+pnpm install
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+### Development
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+Run the development server:
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+pnpm dev
 ```
+
+The app will be available at `http://localhost:5173`
+
+### Build
+
+Build for production:
+
+```bash
+pnpm build
+```
+
+The build output will be in the `dist/` directory.
+
+Preview the production build:
+
+```bash
+pnpm preview
+```
+
+## How to Use
+
+1. **Join a Room**:
+   - Enter your name
+   - Enter a room ID (users with the same room ID will be connected)
+   - Click "Join Room"
+
+2. **Connect with Other Users**:
+   - **Option 1 (Automatic)**: Users who join with the same room ID prefix will attempt to discover each other
+   - **Option 2 (Manual)**: 
+     - Click "Copy ID" to copy your peer ID
+     - Share your peer ID with another user (via chat, email, etc.)
+     - The other user clicks "Connect" and pastes your peer ID
+     - Both users will now be connected
+
+3. **Control the Stopwatch**:
+   - Click "Start" to begin the timer
+   - Click "Stop" to pause the timer
+   - Click "Reset" to reset the timer to 00:00:00.00
+   - All actions are synchronized across all connected users
+
+4. **View Activity**:
+   - The Activity Log shows who performed which action and when
+   - See the number of connected users in the top right
+
+## Connection Tips
+
+- **Same Browser Testing**: Open the app in multiple tabs with the same room ID - they will automatically discover each other via localStorage
+- **Different Browsers/Devices**: Use the manual "Connect" button:
+  1. User A clicks "Copy ID" and shares their peer ID
+  2. User B clicks "Connect" and pastes User A's peer ID
+  3. Both users are now connected
+- For best results, have both users open the app at the same time
+- The free PeerJS server (0.peerjs.com) may have limitations; for production use, consider running your own PeerServer
+
+## How It Works
+
+The application uses PeerJS to establish peer-to-peer connections between users in the same room. When a user performs an action (start, stop, or reset), the action is broadcast to all connected peers, ensuring everyone sees the same stopwatch state in real-time.
+
+## Project Structure
+
+```
+src/
+├── components/
+│   ├── ui/              # shadcn/ui components
+│   ├── HomePage.tsx     # Entry screen for name and room ID
+│   └── StopwatchRoom.tsx # Main stopwatch interface
+├── lib/
+│   └── utils.ts         # Utility functions
+├── types/
+│   └── index.ts         # TypeScript type definitions
+├── App.tsx              # Main app component
+├── main.tsx             # App entry point
+└── index.css            # Global styles
+```
+
+## License
+
+MIT
