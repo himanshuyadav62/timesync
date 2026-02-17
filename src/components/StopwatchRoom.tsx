@@ -28,7 +28,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
   const intervalRef = useRef<number | null>(null);
   const roomPeersRef = useRef<Set<string>>(new Set());
 
-  const setupConnection = (conn: DataConnection) => {
+  const setupConnection = (conn: DataConnection, isInitiator: boolean = false) => {
     // Prevent duplicate connections
     if (connectionsRef.current.has(conn.peer)) {
       console.log('Already connected to:', conn.peer);
@@ -47,12 +47,22 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
       };
       conn.send(joinMessage);
 
-      // Send current state to new peer
-      const syncMessage: PeerMessage = {
-        type: 'sync',
-        data: state,
-      };
-      conn.send(syncMessage);
+      // Only send state if we're NOT the initiator (we're receiving the connection)
+      // This means existing users send their state to new users, not vice versa
+      if (!isInitiator) {
+        const syncMessage: PeerMessage = {
+          type: 'sync',
+          data: state,
+        };
+        conn.send(syncMessage);
+      } else {
+        // If we're the initiator (new user), request sync
+        const requestSyncMessage: PeerMessage = {
+          type: 'request-sync',
+          data: {},
+        };
+        conn.send(requestSyncMessage);
+      }
 
       // Send peer list
       const peerListMessage: PeerMessage = {
@@ -70,7 +80,24 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
         handleRemoteAction(action);
       } else if (message.type === 'sync') {
         const remoteState = message.data as StopwatchState;
-        setState(remoteState);
+        // If we're the initiator (new user), always accept sync from existing users
+        if (isInitiator) {
+          console.log('New user accepting sync from existing user');
+          setState(remoteState);
+        } else {
+          // If we're receiving the connection, only accept if remote has more progress
+          if (remoteState.elapsedTime > state.elapsedTime || remoteState.isRunning) {
+            console.log('Accepting sync with more progress');
+            setState(remoteState);
+          }
+        }
+      } else if (message.type === 'request-sync') {
+        // Send our current state when requested
+        const syncMessage: PeerMessage = {
+          type: 'sync',
+          data: state,
+        };
+        conn.send(syncMessage);
       } else if (message.type === 'join') {
         const joinData = message.data as { userName: string; peerId: string };
         // Add the new peer to our room peers list
@@ -80,7 +107,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
           if (!connectionsRef.current.has(joinData.peerId) && joinData.peerId !== peerRef.current?.id) {
             setTimeout(() => {
               const newConn = peerRef.current?.connect(joinData.peerId);
-              if (newConn) setupConnection(newConn);
+              if (newConn) setupConnection(newConn, true);
             }, 100);
           }
         }
@@ -92,7 +119,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
             roomPeersRef.current.add(peerId);
             setTimeout(() => {
               const newConn = peerRef.current?.connect(peerId);
-              if (newConn) setupConnection(newConn);
+              if (newConn) setupConnection(newConn, true);
             }, 100);
           }
         });
@@ -133,8 +160,8 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
       // Start heartbeat to keep peer alive in localStorage
       const stopHeartbeat = startHeartbeat(id);
       
-      // Store cleanup function
-      (peer as any)._stopHeartbeat = stopHeartbeat;
+      // Store cleanup function on peer instance
+      (peer as unknown as { _stopHeartbeat?: () => void })._stopHeartbeat = stopHeartbeat;
       
       // Clean up stale peers and connect to active ones
       const existingPeers = getPeersInRoom(roomId).filter(p => p !== id);
@@ -146,7 +173,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
           setTimeout(() => {
             const conn = peer.connect(existingPeerId);
             if (conn) {
-              setupConnection(conn);
+              setupConnection(conn, true); // We're initiating the connection
               
               // Set a timeout to remove stale peers
               setTimeout(() => {
@@ -168,7 +195,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
 
     peer.on('connection', (conn) => {
       console.log('Incoming connection from:', conn.peer);
-      setupConnection(conn);
+      setupConnection(conn, false); // We're receiving the connection
     });
 
     peer.on('error', (err) => {
@@ -186,7 +213,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
           console.log('New peer detected via signaling:', peerId);
           setTimeout(() => {
             const conn = peer.connect(peerId);
-            if (conn) setupConnection(conn);
+            if (conn) setupConnection(conn, true); // We're initiating
           }, 100);
         }
       });
@@ -210,8 +237,9 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
         unregisterPeer(roomId, peer.id);
       }
       // Stop heartbeat
-      if ((peer as any)._stopHeartbeat) {
-        (peer as any)._stopHeartbeat();
+      const peerWithHeartbeat = peer as unknown as { _stopHeartbeat?: () => void };
+      if (peerWithHeartbeat._stopHeartbeat) {
+        peerWithHeartbeat._stopHeartbeat();
       }
       peer.destroy();
     };
@@ -328,7 +356,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
     if (peerIdInput && peerIdInput !== myPeerId) {
       const conn = peerRef.current?.connect(peerIdInput);
       if (conn) {
-        setupConnection(conn);
+        setupConnection(conn, true); // We're initiating
         roomPeersRef.current.add(peerIdInput);
       }
     }
