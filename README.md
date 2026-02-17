@@ -99,6 +99,20 @@ pnpm preview
 
 The application uses PeerJS to establish peer-to-peer connections between users in the same room. When a user performs an action (start, stop, or reset), the action is broadcast to all connected peers, ensuring everyone sees the same stopwatch state in real-time.
 
+### Connection Mechanism
+
+1. **localStorage Signaling**: For same-browser tabs, peers register themselves in localStorage with a heartbeat mechanism
+2. **Stale Peer Cleanup**: Peers that haven't sent a heartbeat in 10 seconds are automatically removed
+3. **Peer Discovery**: New peers automatically discover and connect to existing active peers
+4. **Manual Connection**: Users can manually connect by sharing peer IDs across different browsers/devices
+
+### Console Messages
+
+You may see some console messages during connection:
+- `"Could not connect to peer"` - Normal when trying to connect to a peer that just disconnected
+- `"Connection is not open"` - Happens when trying to send before connection is ready (handled automatically)
+- These are expected and don't affect functionality
+
 ## Project Structure
 
 ```

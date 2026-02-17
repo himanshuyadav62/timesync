@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Play, Pause, RotateCcw, Users } from 'lucide-react';
 import type { StopwatchAction, StopwatchState, PeerMessage } from '@/types';
-import { registerPeer, unregisterPeer, getPeersInRoom, onPeersChanged } from '@/lib/signaling';
+import { registerPeer, unregisterPeer, getPeersInRoom, onPeersChanged, startHeartbeat } from '@/lib/signaling';
 
 interface StopwatchRoomProps {
   readonly userName: string;
@@ -29,6 +29,12 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
   const roomPeersRef = useRef<Set<string>>(new Set());
 
   const setupConnection = (conn: DataConnection) => {
+    // Prevent duplicate connections
+    if (connectionsRef.current.has(conn.peer)) {
+      console.log('Already connected to:', conn.peer);
+      return;
+    }
+
     conn.on('open', () => {
       console.log('Connected to:', conn.peer);
       connectionsRef.current.set(conn.peer, conn);
@@ -47,6 +53,13 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
         data: state,
       };
       conn.send(syncMessage);
+
+      // Send peer list
+      const peerListMessage: PeerMessage = {
+        type: 'peer-list',
+        data: { peers: Array.from(roomPeersRef.current) },
+      };
+      conn.send(peerListMessage);
     });
 
     conn.on('data', (data) => {
@@ -65,8 +78,10 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
           roomPeersRef.current.add(joinData.peerId);
           // Try to connect back if not already connected
           if (!connectionsRef.current.has(joinData.peerId) && joinData.peerId !== peerRef.current?.id) {
-            const newConn = peerRef.current?.connect(joinData.peerId);
-            if (newConn) setupConnection(newConn);
+            setTimeout(() => {
+              const newConn = peerRef.current?.connect(joinData.peerId);
+              if (newConn) setupConnection(newConn);
+            }, 100);
           }
         }
       } else if (message.type === 'peer-list') {
@@ -75,22 +90,26 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
         peerList.peers.forEach(peerId => {
           if (peerId !== peerRef.current?.id && !connectionsRef.current.has(peerId)) {
             roomPeersRef.current.add(peerId);
-            const newConn = peerRef.current?.connect(peerId);
-            if (newConn) setupConnection(newConn);
+            setTimeout(() => {
+              const newConn = peerRef.current?.connect(peerId);
+              if (newConn) setupConnection(newConn);
+            }, 100);
           }
         });
       }
     });
 
     conn.on('close', () => {
+      console.log('Connection closed:', conn.peer);
       connectionsRef.current.delete(conn.peer);
       roomPeersRef.current.delete(conn.peer);
       setConnectedPeers(Array.from(connectionsRef.current.keys()));
     });
 
     conn.on('error', (err) => {
-      console.error('Connection error:', err);
+      console.log('Connection error with', conn.peer, ':', err.type);
       connectionsRef.current.delete(conn.peer);
+      roomPeersRef.current.delete(conn.peer);
       setConnectedPeers(Array.from(connectionsRef.current.keys()));
     });
   };
@@ -99,7 +118,7 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
     // Use room ID as the peer ID prefix for easier discovery
     const peerId = `${roomId}-${Date.now()}`;
     const peer = new Peer(peerId, {
-      debug: 2,
+      debug: 1, // Reduce debug verbosity
     });
     peerRef.current = peer;
 
@@ -111,45 +130,64 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
       // Register this peer in localStorage for same-browser discovery
       registerPeer(roomId, id);
       
-      // Connect to existing peers in the room
-      const existingPeers = getPeersInRoom(roomId);
+      // Start heartbeat to keep peer alive in localStorage
+      const stopHeartbeat = startHeartbeat(id);
+      
+      // Store cleanup function
+      (peer as any)._stopHeartbeat = stopHeartbeat;
+      
+      // Clean up stale peers and connect to active ones
+      const existingPeers = getPeersInRoom(roomId).filter(p => p !== id);
+      console.log('Found existing peers:', existingPeers);
+      
       existingPeers.forEach(existingPeerId => {
-        if (existingPeerId !== id && !connectionsRef.current.has(existingPeerId)) {
-          console.log('Attempting to connect to existing peer:', existingPeerId);
-          const conn = peer.connect(existingPeerId);
-          if (conn) setupConnection(conn);
+        if (!connectionsRef.current.has(existingPeerId)) {
+          console.log('Attempting to connect to:', existingPeerId);
+          setTimeout(() => {
+            const conn = peer.connect(existingPeerId);
+            if (conn) {
+              setupConnection(conn);
+              
+              // Set a timeout to remove stale peers
+              setTimeout(() => {
+                if (!connectionsRef.current.has(existingPeerId)) {
+                  console.log('Failed to connect to stale peer, removing:', existingPeerId);
+                  unregisterPeer(roomId, existingPeerId);
+                }
+              }, 5000);
+            }
+          }, 100);
         }
       });
       
       // Broadcast to all potential peers in the room
-      broadcastPeerList();
+      setTimeout(() => {
+        broadcastPeerList();
+      }, 500);
     });
 
     peer.on('connection', (conn) => {
       console.log('Incoming connection from:', conn.peer);
       setupConnection(conn);
-      
-      // Send our peer list to the new connection
-      setTimeout(() => {
-        const peerListMessage: PeerMessage = {
-          type: 'peer-list',
-          data: { peers: Array.from(roomPeersRef.current) },
-        };
-        conn.send(peerListMessage);
-      }, 100);
     });
 
     peer.on('error', (err) => {
-      console.error('Peer error:', err);
+      // Only log non-connection errors
+      if (err.type !== 'peer-unavailable' && err.type !== 'network') {
+        console.error('Peer error:', err.type);
+      }
     });
 
     // Listen for new peers joining via localStorage
     const unsubscribe = onPeersChanged(roomId, (peers) => {
+      const myId = peer.id;
       peers.forEach(peerId => {
-        if (peerId !== peer.id && !connectionsRef.current.has(peerId)) {
+        if (peerId !== myId && !connectionsRef.current.has(peerId)) {
           console.log('New peer detected via signaling:', peerId);
-          const conn = peer.connect(peerId);
-          if (conn) setupConnection(conn);
+          setTimeout(() => {
+            const conn = peer.connect(peerId);
+            if (conn) setupConnection(conn);
+          }, 100);
         }
       });
     });
@@ -157,9 +195,10 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
     // Try to reconnect if disconnected
     const connectInterval = setInterval(() => {
       if (peer.disconnected) {
+        console.log('Peer disconnected, attempting to reconnect...');
         peer.reconnect();
       }
-    }, 5000);
+    }, 10000);
 
     return () => {
       clearInterval(connectInterval);
@@ -169,6 +208,10 @@ export function StopwatchRoom({ userName, roomId }: StopwatchRoomProps) {
       connections.forEach(conn => conn.close());
       if (peer.id) {
         unregisterPeer(roomId, peer.id);
+      }
+      // Stop heartbeat
+      if ((peer as any)._stopHeartbeat) {
+        (peer as any)._stopHeartbeat();
       }
       peer.destroy();
     };
